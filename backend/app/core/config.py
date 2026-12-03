@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openai_base_url: str = ""  # empty = OpenAI. Any OpenAI-compatible host works, e.g. https://api.groq.com/openai/v1
     openai_model: str = "gpt-4o-mini"  # fast and cheap; use gpt-4o (or newer) for more nuance
+    openai_reasoning_effort: str = ""  # "low" for reasoning models such as openai/gpt-oss-120b on Groq (faster replies); empty = off
+    kokoro_model_path: str = "models/kokoro-v1.0.onnx"  # free local English/Hindi voice; see app/engines/tts/local_kokoro.py
+    kokoro_voices_path: str = "models/voices-v1.0.bin"
+    kokoro_voice_en: str = "af_heart"  # warm US female; others: af_bella, af_sarah, af_nicole
+    kokoro_voice_hi: str = "hf_alpha"  # Hindi female; hf_beta also available
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:7b"  # good multilingual + JSON output; llama3.1:8b is an alternative
     ollama_num_ctx: int = 8192  # our prompt is ~3k tokens; Ollama's default window would truncate it

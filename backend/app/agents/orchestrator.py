@@ -9,6 +9,7 @@ from app.agents.base import ADDENDUM, CLARIFY, BaseAgent
 from app.agents.call_handling import (NUMBER_SOURCE_AGAIN, NUMBER_SOURCE_FIRST, CallLifecycleMixin,
                                       is_number_source_question, is_voicemail)
 from app.agents.broker_agent import BrokerAgent
+from app.agents.coworking_inventory_agent import CoworkingInventoryAgent
 from app.agents.inventory_agent import InventoryAgent
 from app.agents.management_agent import ManagementAgent
 from app.agents.requirement_agent import RequirementAgent
@@ -25,12 +26,37 @@ from app.intelligence.response_guardrails import REDIRECT, validate_response
 from app.intelligence.text_normalizer import normalize_chat
 
 AGENTS: dict[str, BaseAgent] = {a.agent_type: a for a in
-                                (RequirementAgent(), InventoryAgent(), BrokerAgent(), ManagementAgent())}
+                                (RequirementAgent(), InventoryAgent(), CoworkingInventoryAgent(),
+                                 BrokerAgent(), ManagementAgent())}
 CONTACT_TYPE_AGENT = {
     "corporate_tenant": "requirement", "corporate_buyer": "requirement", "investor": "requirement",
     "property_owner": "inventory", "seller": "inventory", "developer": "inventory", "inventory_manager": "inventory",
     "broker": "broker", "property_operator": "management", "facility_manager": "management",
 }
+from app.intelligence.call_profiles import PROFILES, profile_for  # noqa: E402  (after CONTACT_TYPE_AGENT is defined above)
+
+CONTACT_TYPE_AGENT.update({k: p.agent for k, p in PROFILES.items()})
+
+# Contact types where the caller definitely HAS space — skip the role question entirely.
+_SUPPLY_SIDE_TYPES: frozenset[str] = frozenset(
+    k for k, p in PROFILES.items() if p.supply_side
+) | {"property_owner", "seller", "developer", "inventory_manager", "property_operator"}
+
+
+def _is_supply_side(contact_type: str | None) -> bool:
+    return bool(contact_type and contact_type in _SUPPLY_SIDE_TYPES)
+
+
+def _supply_side_opener(contact_type: str | None, profile) -> str:
+    """Return the first real question for supply-side callers (no role check needed)."""
+    if contact_type in ("coworking_operator", "managed_office_provider"):
+        return "Great. Do you have any seats or space available right now that we could refer clients to?"
+    if contact_type == "property_owner":
+        return "What type of commercial property do you have — is it an office, warehouse, retail space or something else?"
+    if contact_type == "developer":
+        return "Could you tell me the project name and what type of space it is?"
+    # Generic supply fallback
+    return "What type of space do you have available, and in which city?"
 ROLE_Q = "Is your business looking at expansion or new commercial space, or do you have space to offer?"
 ROLE_YES = ("Happy to help. Which one fits you: are you looking for space, or do you have space to list?",
             "Sorry, I should be clearer. Do you need space for your business, or do you own space you'd like to rent out or sell?")
@@ -46,7 +72,7 @@ OPT_OUT_REPLY = ("Understood. I've noted your request and you will not be contac
 _BROKER = re.compile(r"\b(broker|brokerage|my clients?|mandates?|channel partner)\b", re.I)
 _MANAGE = re.compile(r"\b(manage|managing|management|facility manager|maintenance|occupancy|vacant units?|"
                      r"tenant issues?|service agreements?|lease expir\w+)\b", re.I)
-_SUPPLY = re.compile(r"\b(i|we) (do |also |just |still )?(have|own)\b|\bavailable\b|\b(rent|lease) (it |them )?out\b|\bmy (property|properties|warehouse|"
+_SUPPLY = re.compile(r"\b(operators?|inventory|(i|we) (run|operate|manage) (a |an |our |my )?(co-?working|centres?|centers?|spaces?))\b|\b(i|we) (do |also |just |still )?(have|own)\b|\bavailable\b|\b(rent|lease) (it |them )?out\b|\bmy (property|properties|warehouse|"
                      r"office|shop|land|building|plot|hotel)\b|\bour (property|properties|warehouse|office|building|land|plot)\b|"
                      r"\b(offer|offering|landlord|owner)\b|\blist (my|our)\b|\b(hattira|hatra|hathira) ide\b|\bbhadege\b|\bkiraye (pe|par)\b|\bmere paas\b|\bi'?m the owner\b|\bwe are the owners?\b|\b(lend|lending|let out|letting out|"
                      r"give (it |them )?(on|for) rent|put (it |them )?(on|for) rent)\b", re.I)
@@ -70,6 +96,7 @@ LANG_NOTICE = ("Thank you. I'm not able to continue in {lang} just yet. Could we
                "You can also ask for someone from our team to contact you.")
 EXPLAIN_REPLY = ("No worries, let me put it simply. We help companies find offices or warehouses when they grow or move, "
                  "and we help owners find tenants for empty space. Does anything like that sound familiar?")
+_SAID_NO = re.compile(r"^(i said )?(no|nope|nah|none|not really)( thanks| thank you| sir| madam| sorry| not now| not at all)?$", re.I)
 _UNSURE = re.compile(r"\b(no idea|i do ?n'?t know|not sure|what do you mean|don'?t understand|what is this|why should i)\b", re.I)
 PRICE_NOTE = ("I can't confirm rents, prices or availability myself; our team will share verified details.")
 SITE_VISIT_REPLY = ("Certainly. I'll note your interest in a site visit, and our team will arrange it once suitable "
@@ -139,8 +166,10 @@ class Orchestrator(CallLifecycleMixin):
 
     def opening_message(self, st: SessionState) -> str:
         st.memory.pending_slot = "convenient_time"
-        return (f"Hello, I'm an AI assistant calling on behalf of {self.company}. "
-                "Is this a convenient time to speak?")
+        profile = profile_for(st.contact_type)
+        purpose = f" {profile.opener}" if profile else ""
+        return (f"Hi, I'm an AI assistant calling from {self.company}.{purpose} "
+                "Do you have a minute to speak?")
 
     # ---------- helpers ----------
     def _agent(self, st: SessionState) -> BaseAgent | None:
@@ -269,7 +298,15 @@ class Orchestrator(CallLifecycleMixin):
             return self._out(st, f"I'm an AI assistant, not a human, calling on behalf of {self.company}. "
                                  f"I help with commercial property enquiries such as leasing, buying and selling. {tail}".strip(),
                              intent, domain)
-        if intent == Intent.CALLBACK or (mem.pending_slot == "convenient_time" and intent == Intent.DENY):
+        # For supply-side contacts a bare "no" at the convenient_time stage is often
+        # a clarification ("no, I'm a provider") not a callback request.  Only treat it
+        # as callback when the _SUPPLY regex doesn't fire in the same utterance.
+        _deny_to_callback = (
+            intent == Intent.CALLBACK or
+            (mem.pending_slot == "convenient_time" and intent == Intent.DENY
+             and not (_is_supply_side(st.contact_type) or _SUPPLY.search(norm)))
+        )
+        if _deny_to_callback:
             return self._callback(st, text, intent, domain)
 
         if intent == Intent.END_REQUEST:  # customer wants to stop: end politely, offer a real opt-out
@@ -283,12 +320,28 @@ class Orchestrator(CallLifecycleMixin):
         if mem.pending_slot == "convenient_time":
             mem.pending_slot = None
             if intent in (Intent.AFFIRM, Intent.GREETING):
+                self._seed_from_crm(st)  # name / company from the call list are known: never ask for them
                 q = (agent._next_prompt(mem) if agent else None)
                 if q is None:
-                    mem.pending_slot = "role"
-                    q = ROLE_Q
+                    if _is_supply_side(st.contact_type):
+                        # We know this caller has space: skip role and use a purpose-driven opener.
+                        profile = profile_for(st.contact_type)
+                        q = _supply_side_opener(st.contact_type, profile)
+                        mem.pending_slot = agent.slots[0].name if agent else None
+                    else:
+                        mem.pending_slot = "role"
+                        q = ROLE_Q
                 return self._out(st, f"Thank you. {q}", intent, domain)
             # otherwise the customer answered directly: carry on below.
+
+        if mem.pending_slot == "role" and agent is None and (intent == Intent.DENY or _SAID_NO.search(norm.strip(" .!,"))) and len(norm.split()) <= 4 and ex.empty():
+            # "no" to "expansion, or space to offer?" means neither: never repeat the question; check once, then let go
+            mem.flags["role_no_count"] = mem.flags.get("role_no_count", 0) + 1
+            if mem.flags["role_no_count"] >= 2:
+                return self._finish(st, "closed_politely",
+                                    "No worries at all, thanks for your time. Have a good day. Goodbye.", intent, domain)
+            return self._out(st, "No problem, thanks for telling me. Is there any commercial space you might need or have, "
+                                 "now or later? If not, I'll let you get on with your day.", intent, domain)
 
         if domain == Domain.OFF_TOPIC:
             tail = self._reask(st)

@@ -85,6 +85,14 @@ class BaseAgent:
     def _money_keys(self) -> list[str]:
         return [s.name for s in self.slots if s.kind == "money"]
 
+    _CORRECTION_CUE = re.compile(r"\b(actually|sorry|not|no|instead|rather|change[sd]?|changing|switch\w*|meant|mean|mistake|wrong|"
+                                 r"correction|make it|should be|second thought)\b", re.I)
+
+    def _may_replace(self, mem: ConversationMemory, slot: str) -> bool:
+        """An existing answer is replaced when we just asked for it, the message is short (an answer), or it sounds like a correction."""
+        text = mem.flags.get("_turn_text", "")
+        return mem.pending_slot == slot or len(text.split()) <= 4 or bool(self._CORRECTION_CUE.search(text))
+
     # ---------- extraction -> memory ----------
     def _map(self, mem: ConversationMemory, ex: Extraction) -> list[tuple[str, str]]:
         out: list[tuple[str, str]] = []
@@ -97,6 +105,8 @@ class BaseAgent:
             k = s.kind
             if k == "category":
                 vals = ex.property_categories if s.multi else ([ex.property_category] if ex.property_category else [])
+                if vals and not s.multi and mem.has(s.name) and vals[0] != mem.get(s.name) and not self._may_replace(mem, s.name):
+                    vals = []  # "...share the details in office": a passing mention is not a correction
                 if vals:
                     put(s.name, mem.add_to_list(s.name, vals) if s.multi else mem.set(s.name, vals[0]))
             elif k == "transaction" and ex.transaction_type in self.allowed_transactions:
@@ -111,6 +121,10 @@ class BaseAgent:
                 elif ex.city:
                     put(s.name, mem.set(s.name, ex.city, "inferred" if ex.city_inferred else "stated"))
             elif k == "locality" and ex.locality:
+                cur = mem.get(s.name)
+                if (cur and ex.locality != cur and ex.locality.lower() in str(cur).lower()
+                        and not self._CORRECTION_CUE.search(mem.flags.get("_turn_text", ""))):
+                    continue  # "koramangala" repeated after "Adugodi Koramangala": keep the fuller area
                 put(s.name, mem.set(s.name, ex.locality))
             elif k == "area" and ex.area:
                 put(s.name, mem.set(s.name, ex.area))
@@ -124,7 +138,15 @@ class BaseAgent:
                 put(s.name, mem.set(s.name, ex.headcount))
             elif k == "name" and ex.contact_name:
                 put(s.name, mem.set(s.name, ex.contact_name))
+        self._note_address(mem, ex)
         return out
+
+    def _note_address(self, mem: ConversationMemory, ex: Extraction) -> None:
+        """Keep everything the caller said about where it is ("Adugodi Koramangala Bangalore"), not just the parts we know."""
+        if ex.address and any(s.kind in ("city", "locality") for s in self.slots):
+            old = mem.get("address")
+            if not old or len(ex.address) >= len(old):  # a fuller address replaces; a shorter repeat never shrinks it
+                mem.set("address", ex.address)
 
     def _capture_pending(self, mem, ex, text, intent, changed) -> bool:
         s = self.slot(mem.pending_slot)
@@ -302,6 +324,7 @@ class BaseAgent:
 
     # ---------- main step ----------
     def step(self, mem: ConversationMemory, ex: Extraction, text: str, intent: Intent) -> AgentReply:
+        mem.flags["_turn_text"] = text
         if mem.pending_slot == CLARIFY:
             self._apply_clarification(mem, text)
             mem.pending_slot = None

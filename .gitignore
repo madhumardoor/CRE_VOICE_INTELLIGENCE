@@ -9,4 +9,4 @@ call_logs/
 *.db
 *.sqlite
 *.zip
-old_p2_tests/
+old_p2_tests/updated

@@ -47,6 +47,16 @@
     <div class="row">
       <div class="field"><label for="key">API key (from API_KEYS in .env)</label><input id="key" type="password" autocomplete="off"></div>
       <div class="field"><label for="name">Lead name (optional)</label><input id="name" type="text" placeholder="Rahul Shetty"></div>
+      <div class="field"><label for="who">Who are you calling? (changes the script)</label><select id="who">
+        <option value="">Not sure (general script)</option>
+        <option value="corporate_tenant">Lead: looking for space / expansion</option>
+        <option value="property_owner">Landlord / property owner</option>
+        <option value="coworking_operator">Co-working / flex-space operator</option>
+        <option value="managed_office_provider">Managed office provider</option>
+        <option value="facility_manager">Admin / building or centre manager</option>
+        <option value="developer">Developer</option>
+        <option value="broker">Broker / agency</option>
+      </select></div>
     </div>
     <div class="row" style="margin-top:12px">
       <button id="start">Start call</button>
@@ -63,6 +73,12 @@
       <div style="align-self:flex-end"><button id="testVoice" class="secondary" type="button">Test voice</button></div>
     </div>
     <p class="note" id="voiceNote"></p>
+    <p class="note"><label style="display:inline-flex;gap:.4rem;align-items:center"><input type="checkbox" id="useLocal" disabled>
+      Use the free local voice (Kokoro) for English and Hindi replies. Kannada always uses the browser voice.</label>
+      <span id="localNote"></span></p>
+    <div class="row" id="localVoiceRow" style="display:none;margin-top:4px">
+      <div class="field"><label for="localVoice">Local voice (English / Hindi replies)</label><select id="localVoice"></select></div>
+    </div>
     <p class="note" id="support"></p>
   </div>
 
@@ -145,12 +161,80 @@
     if (saved && vs.some(v => v.voiceURI === saved)) $("voice").value = saved;
   }
   $("voice").onchange = () => { try { localStorage.setItem(savedKey(), $("voice").value); } catch (_) {} };
-  $("lang").onchange = () => { fillVoices(); if (active) { stopListening(); startListening(); } };
+  $("lang").onchange = () => { fillVoices(); fillLocalVoices(); if (active) { stopListening(); startListening(); } };
   $("testVoice").onclick = () => { speechSynthesis.cancel();
+    if (localOK && $("useLocal").checked && curLang() !== "kn") { speak(LANGS[curLang()].test); return; }
     const u = new SpeechSynthesisUtterance(LANGS[curLang()].test); u.lang = LANGS[curLang()].rec;
     const v = chosenVoice(); if (v) { u.voice = v; u.lang = v.lang; } u.rate = rate(); speechSynthesis.speak(u); };
 
+  // ---- free local voice (Kokoro) for English/Hindi: sentence by sentence so the first one starts playing early ----
+  let localOK = false, audio = null, playToken = 0, localVoices = null;
+  async function checkLocal() {
+    try {
+      const h = { "X-API-Key": $("key").value.trim() };
+      const r = await fetch("/api/v1/tts/status", { headers: h });
+      const j = r.ok ? await r.json() : { available: false, reason: "Enter your API key above, then click anywhere else on the page" };
+      localOK = !!j.available; $("useLocal").disabled = !localOK;
+      $("localNote").textContent = localOK ? "" : "Not ready: " + j.reason;
+      if (localOK && !localVoices) { const v = await fetch("/api/v1/tts/voices", { headers: h }); if (v.ok) localVoices = await v.json(); }
+    } catch (_) { localOK = false; $("useLocal").disabled = true; $("localNote").textContent = "Not ready: server not reachable"; }
+    fillLocalVoices();
+  }
+  // the local voice list follows the "Caller speaks" language (Kannada has none: the browser voice is used)
+  function fillLocalVoices() {
+    const L = curLang(), row = $("localVoiceRow"), sel = $("localVoice");
+    const info = localVoices && localVoices[L];
+    row.style.display = (localOK && $("useLocal").checked && info) ? "" : "none";
+    sel.innerHTML = "";
+    if (!info) return;
+    let saved = ""; try { saved = localStorage.getItem("cre_local_voice_" + L) || ""; } catch (_) {}
+    info.voices.forEach(v => { const o = document.createElement("option"); o.value = v.id;
+      o.textContent = v.label + (v.id === info.default ? "  ← default" : ""); sel.append(o); });
+    sel.value = info.voices.some(v => v.id === saved) ? saved : info.default;
+  }
+  const localVoiceFor = L => { const info = localVoices && localVoices[L];
+    if (!info) return undefined;
+    let v = ""; try { v = localStorage.getItem("cre_local_voice_" + L) || ""; } catch (_) {}
+    return info.voices.some(x => x.id === v) ? v : info.default; };
+  $("localVoice").onchange = () => { try { localStorage.setItem("cre_local_voice_" + curLang(), $("localVoice").value); } catch (_) {} };
+  $("useLocal").onchange = fillLocalVoices;
+  $("key").addEventListener("change", checkLocal); $("key").addEventListener("input", () => { clearTimeout(window._ck); window._ck = setTimeout(checkLocal, 500); });
+  checkLocal();
+  const sentences = t => (t.match(/[^.!?।]+[.!?।]*\s*/g) || [t]).map(x => x.trim()).filter(Boolean);
+  async function fetchWav(text, L) {
+    const r = await fetch("/api/v1/tts", { method: "POST", headers: { "Content-Type": "application/json", "X-API-Key": $("key").value.trim() },
+      body: JSON.stringify({ text, lang: L, speed: Math.min(rate(), 1.5), voice: localVoiceFor(L) }) });
+    if (!r.ok) throw new Error("local voice " + r.status);
+    return URL.createObjectURL(await r.blob());
+  }
+  async function speakLocal(text, L, then) {
+    const token = ++playToken, parts = sentences(text);
+    speaking = true; stopListening(); setStatus("speaking", "Assistant speaking…");
+    let next = fetchWav(parts[0], L);
+    try {
+      for (let i = 0; i < parts.length; i++) {
+        const url = await next;
+        if (token !== playToken) return;
+        next = i + 1 < parts.length ? fetchWav(parts[i + 1], L) : null;  // prepare the next sentence while this one plays
+        await new Promise((res, rej) => { audio = new Audio(url); audio.onended = res; audio.onerror = rej; audio.play().catch(rej); });
+        URL.revokeObjectURL(url);
+      }
+      if (token === playToken) { speaking = false; then && then(); }
+    } catch (err) {  // anything went wrong: read the reply with the browser voice instead
+      if (token !== playToken) return;
+      $("localNote").textContent = "Local voice failed (" + err.message + "); using the browser voice.";
+      speaking = false; speakBrowser(text, then);
+    }
+  }
+  function stopLocal() { playToken++; if (audio) { try { audio.pause(); } catch (_) {} audio = null; } }
+
   function speak(text, then) {
+    const L = scriptOf(text);
+    stopLocal();
+    if (localOK && $("useLocal").checked && (L === "en" || L === "hi")) { speakLocal(text, L, then); return; }
+    speakBrowser(text, then);
+  }
+  function speakBrowser(text, then) {
     if (!("speechSynthesis" in window)) { then && then(); return; }
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
@@ -203,7 +287,7 @@
     const done = () => { setStatus("", label || "Call ended"); };
     $("hang").disabled = $("mute").disabled = $("send").disabled = $("typedText").disabled = true;
     $("start").disabled = false;
-    lastReply ? speak(lastReply, done) : (speechSynthesis.cancel(), done());
+    lastReply ? speak(lastReply, done) : (stopLocal(), speechSynthesis.cancel(), done());
   }
 
   $("start").onclick = async () => {
@@ -212,6 +296,7 @@
     $("start").disabled = true; setStatus("thinking", "Starting call…");
     try {
       const body = {}; if ($("name").value.trim()) body.contact_name = $("name").value.trim();
+      if ($("who").value) body.contact_type = $("who").value;
       const r = await api("/start", body);
       sessionId = r.session_id; active = true;
       $("hang").disabled = $("mute").disabled = $("send").disabled = $("typedText").disabled = false;
@@ -221,7 +306,7 @@
   };
   $("hang").onclick = () => endCall("You hung up");
   $("mute").onclick = () => { muted = !muted; $("mute").textContent = muted ? "Unmute mic" : "Mute mic"; muted ? (stopListening(), setStatus("", "Mic muted")) : startListening(); };
-  $("typed").onsubmit = e => { e.preventDefault(); const t = $("typedText").value.trim(); if (t) { $("typedText").value = ""; speechSynthesis.cancel(); speaking = false; say(t); } };
+  $("typed").onsubmit = e => { e.preventDefault(); const t = $("typedText").value.trim(); if (t) { $("typedText").value = ""; stopLocal(); speechSynthesis.cancel(); speaking = false; say(t); } };
   if ("speechSynthesis" in window) { fillVoices(); speechSynthesis.onvoiceschanged = fillVoices; }
 })();
 </script>

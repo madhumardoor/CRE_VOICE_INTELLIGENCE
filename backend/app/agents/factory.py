@@ -31,7 +31,8 @@ def _make_brain(provider: str, s: Settings, model: str | None, timeout_cap: floa
         from app.engines.llm.brain import OpenAIBrain
 
         return OpenAIBrain(s.openai_api_key, model or s.openai_model,
-                           timeout=min(s.llm_timeout_seconds, deadline), base_url=s.openai_base_url)
+                           timeout=min(s.llm_timeout_seconds, deadline), base_url=s.openai_base_url,
+                           reasoning_effort=s.openai_reasoning_effort)
     if provider == "anthropic" and s.anthropic_api_key:
         from app.engines.llm.brain import AnthropicBrain
 

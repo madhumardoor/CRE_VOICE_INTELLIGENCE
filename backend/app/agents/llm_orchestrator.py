@@ -20,10 +20,11 @@ from app.agents.call_handling import is_number_source_question, is_voicemail
 from app.agents.orchestrator import (CONTACT_TYPE_AGENT, END_REPLY, OPT_OUT_REPLY, Orchestrator, SessionState,
                                      TurnResult)
 from app.engines.llm.brain import ConversationBrain
+from app.intelligence.call_profiles import profile_for
 from app.intelligence.conversation_prompt import (ACTIONS, CATEGORIES, ROLES, TOPICS, build_system_prompt,
                                                   field_key)
 from app.intelligence.domain_classifier import Domain
-from app.intelligence.entity_extractor import CITIES
+from app.intelligence.entity_extractor import CITIES, extract
 from app.intelligence.human_escalation import HUMAN_REPLY, is_urgent
 from app.intelligence.intent_detector import Intent, detect_intent, is_opt_out
 from app.intelligence.response_guardrails import REDIRECT, validate_response
@@ -205,7 +206,10 @@ class LLMOrchestrator(Orchestrator):
             hi = f"Hi {name} from {org}"  # name and company come with the call: use them, never ask for them
         if st.agent_type and not st.contact_type:
             st.memory.flags["role_assumed"] = True  # a guess from our list, not something the caller told us
-        if role in OPENERS:  # we already know who we are calling (e.g. from the CRM)
+        prof = profile_for(st.contact_type)
+        if prof:  # the kind of person is chosen by us: its own opener
+            msg = f"{hi}, this is an AI assistant calling from {self.company}. {prof.opener} Do you have a minute?"
+        elif role in OPENERS:  # we already know who we are calling (e.g. from the CRM)
             msg = f"{hi}, this is an AI assistant calling from {self.company}. {OPENERS[role]} Do you have a minute?"
         elif name:
             msg = (f"{hi}, this is an AI assistant calling from {self.company}. We help businesses and owners with "
@@ -289,7 +293,9 @@ class LLMOrchestrator(Orchestrator):
             for sl in agent.slots:
                 if sl.name in ("brokerage_company", "organization") and not mem.has(sl.name):
                     mem.set(sl.name, company, source="crm")
-        system = build_system_prompt(self.kb, self._agent(st), mem, role_locked=st.contact_type in CONTACT_TYPE_AGENT)
+        prof = profile_for(st.contact_type)
+        system = build_system_prompt(self.kb, self._agent(st), mem, role_locked=st.contact_type in CONTACT_TYPE_AGENT,
+                                     profile_block=prof.block if prof else "")
         data = self.brain.respond(system, self._messages(st, text))
         if not isinstance(data, dict) or not isinstance(data.get("reply"), str) or not data["reply"].strip():
             raise ValueError("brain returned no reply")
@@ -322,6 +328,7 @@ class LLMOrchestrator(Orchestrator):
         else:
             held = mem.flags.pop("held_fields", {})
             self._merge_fields(st, {**held, **fields})
+            self._note_address(agent, mem, text)
         for n in (data.get("notes") if isinstance(data.get("notes"), list) else [])[:3]:
             note = _text(n, 160)
             if note and note not in mem.flags.setdefault("notes", []) and len(mem.flags["notes"]) < 20:
@@ -388,6 +395,24 @@ class LLMOrchestrator(Orchestrator):
         when = _text(fields.get("callback_time"), 120)
         if when:
             mem.set("callback_time", when)
+
+    @staticmethod
+    def _note_address(agent, mem, text: str) -> None:
+        """The model often keeps only one place word of "adugodi koramangala bangalore"; keep the whole address from what the caller said."""
+        if not any(s.kind in ("city", "locality") for s in agent.slots):
+            return
+        try:
+            ex = extract(text)
+        except Exception:  # noqa: BLE001  (never let this break a call)
+            return
+        if not ex.address:
+            return
+        old = mem.get("address")
+        if not old or len(ex.address) >= len(old):
+            mem.set("address", ex.address)
+        loc = mem.get("locality")
+        if ex.locality and loc != ex.locality and (not loc or str(loc).lower() in ex.locality.lower()):
+            mem.set("locality", ex.locality)
 
     @staticmethod
     def _store(agent, mem, s, raw) -> None:

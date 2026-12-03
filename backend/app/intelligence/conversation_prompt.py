@@ -222,7 +222,7 @@ specialise in, active listings, clients who need space now, whether they are ope
 
 
 def build_system_prompt(kb: CompanyKnowledge, agent: BaseAgent | None, mem: ConversationMemory,
-                        role_locked: bool = False) -> str:
+                        role_locked: bool = False, profile_block: str = "") -> str:
     company = kb.company_name or "our company"
     parts = [_BASE.format(company=company, kb=_company_text(kb))]
 
@@ -278,6 +278,8 @@ def build_system_prompt(kb: CompanyKnowledge, agent: BaseAgent | None, mem: Conv
     parts.append(OUTBOUND_BLOCK.format(company=company))
     if agent is not None and agent.agent_type in ROLE_BLOCKS:
         parts.append(ROLE_BLOCKS[agent.agent_type].format(company=company))
+    if profile_block:  # the kind of person we chose to call: its script adds to / overrides the generic role script
+        parts.append(profile_block.replace("{company}", company))
     return "\n\n".join(parts)
 
 

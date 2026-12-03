@@ -82,6 +82,7 @@ class Extraction:
     cities: list[str] = field(default_factory=list)
     city_inferred: bool = False
     locality: str | None = None
+    address: str | None = None  # everything the caller said about where it is, e.g. "Adugodi Koramangala Bangalore"
     area: dict | None = None
     money: dict | None = None
     timeline: dict | None = None
@@ -91,7 +92,7 @@ class Extraction:
     occupancy_pct: float | None = None
     headcount: int | None = None
 
-    FIELDS = ("property_category", "transaction_type", "negated_transaction", "city", "locality", "area", "money",
+    FIELDS = ("property_category", "transaction_type", "negated_transaction", "city", "locality", "address", "area", "money",
               "timeline", "building_grade", "contact_name", "commission_pct", "occupancy_pct", "headcount")
 
     def empty(self) -> bool:
@@ -254,6 +255,108 @@ def _find_places(low: str):
     return sorted(found)
 
 
+# ---- full addresses: "adugodi koramangala bangalore", "80 feet road, 4th block, koramangala, bangalore 560095" ----
+_TOKEN = re.compile(r"[a-z0-9#'/.-]*[a-z0-9]")
+_ADDR_STOP = {
+    "in", "at", "near", "to", "from", "around", "on", "is", "are", "was", "am", "a", "an", "the", "of", "for", "and", "or",
+    "my", "our", "we", "i", "it", "its", "it's", "i'm", "we're", "located", "location", "address", "situated", "based",
+    "building", "plot", "site", "office", "offices", "space", "spaces", "property", "commercial", "retail", "warehouse", "land",
+    "shop", "showroom", "coworking", "co-working", "centre", "center", "branch", "seats", "seat", "available", "need", "want",
+    "looking", "have", "has", "had", "lease", "rent", "buy", "sell", "sale", "please", "yes", "no", "ok", "okay", "also",
+    "move", "ready", "shift", "relocate", "open", "new", "any", "some", "that", "this", "there", "here", "then", "so",
+    "hello", "hi", "hey", "hai", "namaste", "sir", "madam", "sure", "well", "actually", "thanks", "thank", "right", "fine", "good",
+    "sq", "ft", "sqft", "sft", "per", "month", "rs", "rupees", "inr", "lakh", "lakhs", "k", "sqm", "acre", "acres",
+}
+_ADDR_WORDS = {"road", "rd", "main", "cross", "street", "st", "block", "stage", "phase", "sector", "floor", "feet", "ft",
+               "layout", "nagar", "extension", "ext", "lane", "avenue", "circle", "colony", "park", "tower", "towers", "plaza", "mall"}
+_ORDINAL = re.compile(r"\d{1,2}(?:st|nd|rd|th)$")
+_PIN = re.compile(r"\d{6}$")
+_TAIL_OK = {"karnataka", "india", "ka"}
+_LOC_PREP = {"in", "at", "near", "around", "from", "opposite", "behind", "beside"}
+
+
+def _place_spans(low: str, places) -> list[tuple[int, int]]:
+    """(start, end) of every place word found in `low`."""
+    aliases = sorted(set(CITIES) | set(LOCALITIES), key=len, reverse=True)
+    spans = []
+    for start, _kind, _canon in places:
+        end = next((start + len(a) for a in aliases if low.startswith(a, start)
+                    and not (start + len(a) < len(low) and low[start + len(a)].isalnum())), None)
+        if end is None:
+            m = re.compile(r"[a-z]+").match(low, start)
+            end = m.end() if m else start
+        spans.append((start, end))
+    return spans
+
+
+def _addr_token_ok(tok: str, right: str | None) -> bool:
+    if tok in _ADDR_STOP and not (tok in ("ft", "st") and right in _ADDR_WORDS):
+        return False
+    if tok.isdigit():
+        return right in _ADDR_WORDS or right in ("feet",)
+    if _ORDINAL.match(tok) or tok in _ADDR_WORDS:
+        return True
+    return tok.isalpha() and len(tok) >= 3
+
+
+def _find_address(text: str, low: str, places) -> tuple[str | None, str | None]:
+    """The caller's full place phrase and the locality part of it (the phrase without city, state and pincode).
+    Only returns something when the phrase holds MORE than one known place word did on its own."""
+    if len(low) != len(text) or not places:
+        return None, None
+    spans = _place_spans(low, places)
+    toks = [(m.start(), m.end()) for m in _TOKEN.finditer(low)]
+    first = min(a for a, _ in spans)
+    last = max(b for _, b in spans)
+    ti = next((i for i, (a, b) in enumerate(toks) if a <= first < b), None)
+    tj = next((i for i, (a, b) in enumerate(toks) if a < last <= b), None)
+    if ti is None or tj is None:
+        return None, None
+    place_ix = {i for i, (a, b) in enumerate(toks) if any(a >= sa and b <= se for sa, se in spans)}
+    # the words between the first and last place word must be joined by spaces or commas only
+    def joined(i, j):
+        return all(re.fullmatch(r"[\s,]*", low[toks[k][1]:toks[k + 1][0]]) for k in range(i, j))
+    if not joined(ti, tj) or any(low[toks[k][0]:toks[k][1]] in _ADDR_STOP for k in range(ti, tj + 1) if k not in place_ix):
+        return None, None  # "indiranagar and whitefield" is two places, not one address
+    n_places = len([1 for sa, _ in spans])
+    lo, hi = ti, tj
+    # grow to the left over street / block / unknown-area words (at most 6; unknown words only next to 2+ places)
+    absorbed = 0
+    while lo > 0 and absorbed < 6 and joined(lo - 1, lo):
+        tok, right = low[toks[lo - 1][0]:toks[lo - 1][1]], low[toks[lo][0]:toks[lo][1]]
+        if not _addr_token_ok(tok, right):
+            break
+        if tok.isalpha() and tok not in _ADDR_WORDS:
+            after_prep = lo - 2 >= 0 and low[toks[lo - 2][0]:toks[lo - 2][1]] in _LOC_PREP
+            short_answer = lo - 1 == 0 and len(toks) <= 5
+            if absorbed >= 2 or not (n_places >= 2 or after_prep or short_answer):
+                break
+        lo -= 1
+        absorbed += 1
+    # grow to the right over a pincode / state
+    while hi + 1 < len(toks) and hi - tj < 2 and joined(hi, hi + 1):
+        tok = low[toks[hi + 1][0]:toks[hi + 1][1]]
+        if _PIN.match(tok) or tok in _TAIL_OK:
+            hi += 1
+        else:
+            break
+    phrase_ix = range(lo, hi + 1)
+    if all(i in place_ix for i in phrase_ix) :
+        return None, None  # only known place words ("koramangala bangalore"): nothing extra to note
+
+    def word(i):
+        a, b = toks[i]
+        raw = text[a:b]
+        return raw if (raw.isupper() and len(raw) > 1) else LOCALITY_DISPLAY.get(low[a:b], raw.capitalize())
+
+    addr = " ".join(word(i) for i in phrase_ix)
+    city_words = set(CITIES)
+    loc_ix = [i for i in phrase_ix if not (i in place_ix and low[toks[i][0]:toks[i][1]] in city_words)
+              and not _PIN.match(low[toks[i][0]:toks[i][1]]) and low[toks[i][0]:toks[i][1]] not in _TAIL_OK]
+    loc = " ".join(word(i) for i in loc_ix) or None
+    return addr, loc
+
+
 def _find_name(text: str) -> str | None:
     m = _NAME_EXPLICIT.search(text)  # "my name is geetha": a typed-in-lowercase name is still a name
     if m and m.group(1).lower() not in _NAME_STOP:
@@ -305,6 +408,11 @@ def extract(text: str, timeline_pending: bool = False) -> Extraction:
             ex.cities.append(LOCALITIES[loc])
             ex.city_inferred = True
     ex.city = ex.cities[0] if ex.cities else None
+    ex.address, wide = _find_address(text, low, places)
+    if ex.address and wide and ex.locality and ex.locality.lower() in wide.lower():
+        ex.locality = wide  # "Adugodi Koramangala": the whole area the caller named, not just the known part
+    elif ex.address and wide and not ex.locality:
+        ex.locality = wide  # "adugodi bangalore": Adugodi is not in our list but it is still the area
     if ex_fuzzy and ex.city:
         ex.city_inferred = True  # a typo was corrected, so keep it marked as inferred
 

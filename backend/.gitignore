@@ -11,3 +11,10 @@ call_logs/
 *.log
 .venv/
 *.zip
+models/
+old_p2_tests/
+updated
+backend/models/
+*.onnx
+*.bin
+t.db

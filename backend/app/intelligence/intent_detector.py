@@ -32,6 +32,8 @@ _TIMEWORDS = re.compile(r"\b(later|tomorrow|another time|next week|evening|morni
                         r"tuesday|wednesday|thursday|friday|saturday|sunday)\b", re.I)
 _IDENTITY = re.compile(r"\bwho (are|r) (you|u)\b|\bwho is (this|calling|speaking)\b|\bwho'?s (this|calling)\b|"
                        r"\bwho am i (talking|speaking)\b|\bmay i know who\b|\bwhat'?s your name\b|\bare you (a |an )?(human|real|robot|bot|ai|machine|person|computer|recording)\b|"
+                       r"\b(from|calling from|calling you from) where\b|\bwhere (are|r) (you|u) calling\b|\bwhere('?s| is) this (call )?from\b|"
+                       r"\b(which|what) (company|firm|organi[sz]ation)\b|\bwho (do|did) you (work|call)\b|\bwho called\b|"
                        r"\bis this (a )?(recording|robot|bot|machine)\b|\bam i (talking|speaking) to (a )?(human|robot|bot|machine)\b", re.I)
 _HUMAN = re.compile(
     r"\b(speak|talk|connect|transfer|put me through|pass me)\b.*\b(human|person|agent|representative|executive|manager|"

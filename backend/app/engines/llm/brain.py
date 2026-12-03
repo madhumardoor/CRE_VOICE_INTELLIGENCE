@@ -45,17 +45,30 @@ class OpenAIBrain(ConversationBrain):
     name = "openai"
 
     def __init__(self, api_key: str, model: str, timeout: float = 20.0, max_tokens: int = 700,
-                 temperature: float | None = 0.4, base_url: str = ""):
+                 temperature: float | None = 0.4, base_url: str = "", reasoning_effort: str = ""):
         from openai import OpenAI  # lazy import: the rules engine works without the package
 
         self._client = OpenAI(api_key=api_key, base_url=base_url or None, timeout=timeout, max_retries=1)
         self.model, self.max_tokens, self.temperature = model, max_tokens, temperature
+        # Reasoning models (gpt-oss, o-series) think before answering; "low" keeps a phone reply fast. Empty = not sent.
+        self.reasoning_effort = reasoning_effort.strip().lower()
+        if self.reasoning_effort:
+            self.max_tokens = max(self.max_tokens, 1500)  # thinking tokens count against the limit
         self._json_mode = False  # becomes True once the host proves it cannot do forced tool calls
 
     def _create(self, **kwargs):
         if self.temperature is not None:
             kwargs["temperature"] = self.temperature
-        return self._client.chat.completions.create(model=self.model, max_completion_tokens=self.max_tokens, **kwargs)
+        if self.reasoning_effort:
+            kwargs["extra_body"] = {"reasoning_effort": self.reasoning_effort}
+        try:
+            return self._client.chat.completions.create(model=self.model, max_completion_tokens=self.max_tokens, **kwargs)
+        except Exception as exc:
+            if self.reasoning_effort and getattr(exc, "status_code", None) in (400, 422) and "reasoning" in str(exc).lower():
+                self.reasoning_effort = ""  # this model does not take the option: drop it, once, and retry
+                kwargs.pop("extra_body", None)
+                return self._client.chat.completions.create(model=self.model, max_completion_tokens=self.max_tokens, **kwargs)
+            raise
 
     def _respond_json_mode(self, system: str, messages: list[dict]) -> dict:
         resp = self._create(messages=[{"role": "system", "content": system + json_contract()}, *messages],

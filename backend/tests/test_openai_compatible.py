@@ -11,8 +11,8 @@ from app.engines.llm.brain import OpenAIBrain
 
 
 class HttpErr(Exception):
-    def __init__(self, code):
-        super().__init__(f"HTTP {code}")
+    def __init__(self, code, text=""):
+        super().__init__(f"HTTP {code} {text}".strip())
         self.status_code = code
 
 
@@ -355,3 +355,54 @@ def test_voice_page_has_a_speed_control_and_reads_each_reply_in_its_own_script()
     from app.main import app
     html = TestClient(app).get("/voice-test").text
     assert 'id="rate"' in html and "scriptOf(text)" in html
+
+
+# ---------- fifth transcript: a passing mention is not a correction ----------
+def test_a_passing_mention_of_another_property_type_does_not_overwrite_the_answer():
+    _, st, out = _call("yes", "i have space", "coworking space", "lease",
+                       "i have multiple branches i will share you all the details in office")
+    assert st.memory.get("property_category") == "coworking"
+    assert "Updated property type" not in out[-1].reply
+
+
+@pytest.mark.parametrize("fix", ["actually it is a warehouse", "warehouse", "sorry i meant the warehouse not the coworking space"])
+def test_real_corrections_still_replace_the_property_type(fix):
+    _, st, out = _call("yes", "i have space", "coworking space", "lease", fix)
+    assert st.memory.get("property_category") == "warehouse"
+
+
+def test_check_llm_gives_a_specific_fix_for_each_failure():
+    from scripts.check_llm import _hint
+
+    class E(Exception):
+        def __init__(self, code=None):
+            super().__init__("x")
+            self.status_code = code
+
+    assert "key was rejected" in _hint("openai", E(401))
+    assert "openai/gpt-oss-120b" in _hint("openai", E(404))
+    assert "Rate limit" in _hint("openai", E(429))
+    assert "Ollama is not reachable" in _hint("ollama", type("ConnectError", (Exception,), {})("refused"))
+
+
+def test_reasoning_effort_is_sent_and_token_budget_raised(fake_openai):
+    calls = fake_openai(lambda kw: _msg(tool={"reply": "hi"}))
+    b = OpenAIBrain("k", "openai/gpt-oss-120b", base_url="https://api.groq.com/openai/v1", reasoning_effort="low")
+    b.respond("sys", [])
+    assert calls[-1]["extra_body"] == {"reasoning_effort": "low"} and calls[-1]["max_completion_tokens"] >= 1500
+
+
+def test_reasoning_effort_not_sent_when_empty(fake_openai):
+    calls = fake_openai(lambda kw: _msg(tool={"reply": "hi"}))
+    OpenAIBrain("k", "gpt-4o-mini").respond("sys", [])
+    assert "extra_body" not in calls[-1]
+
+
+def test_host_rejecting_reasoning_effort_drops_it_and_still_answers(fake_openai):
+    def behaviour(kw):
+        if "extra_body" in kw:
+            raise HttpErr(400, "unknown parameter: reasoning_effort")
+        return _msg(tool={"reply": "ok"})
+    fake_openai(behaviour)
+    b = OpenAIBrain("k", "m", reasoning_effort="low")
+    assert b.respond("sys", []) == {"reply": "ok"} and b.reasoning_effort == "" and not b._json_mode
