@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice test: CRE Voice Intelligence</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1c1f24; --muted:#6b7280; --line:#e3e6ea; --ai:#e8f0fe; --you:#eef7ee; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --accent:#2563eb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1a1e24; --text:#e8eaee; --muted:#9aa3af; --line:#2b3138; --ai:#1d2b45; --you:#1d3324; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; --accent:#60a5fa; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:720px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { margin:0 0 16px; color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:14px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  label { display:block; font-size:12px; color:var(--muted); margin-bottom:3px; }
+  input[type=text], input[type=password] { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; }
+  .field { flex:1 1 180px; }
+  select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; }
+  button { padding:9px 16px; border:0; border-radius:8px; font:inherit; font-weight:600; cursor:pointer; background:var(--accent); color:#fff; }
+  button.secondary { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button.danger { background:var(--bad); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  #status { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:13px; margin-top:12px; }
+  #dot { width:10px; height:10px; border-radius:50%; background:var(--muted); }
+  #dot.listening { background:var(--ok); } #dot.speaking { background:var(--accent); } #dot.thinking { background:var(--warn); }
+  #log { min-height:220px; max-height:50vh; overflow-y:auto; display:flex; flex-direction:column; gap:8px; }
+  .msg { padding:8px 12px; border-radius:10px; max-width:88%; }
+  .msg.ai { background:var(--ai); align-self:flex-start; }
+  .msg.you { background:var(--you); align-self:flex-end; }
+  .meta { display:block; font-size:11px; color:var(--muted); margin-top:3px; }
+  .meta .fast { color:var(--ok); } .meta .mid { color:var(--warn); } .meta .slow { color:var(--bad); }
+  #typed { display:flex; gap:8px; margin-top:10px; }
+  #facts { font-size:13px; white-space:pre-wrap; color:var(--muted); margin:0; }
+  .note { font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Voice test</h1>
+  <p class="sub">Talk to your conversation engine with your microphone. Nothing here is a real phone call.</p>
+
+  <div class="card">
+    <div class="row">
+      <div class="field"><label for="key">API key (from API_KEYS in .env)</label><input id="key" type="password" autocomplete="off"></div>
+      <div class="field"><label for="name">Lead name (optional)</label><input id="name" type="text" placeholder="Rahul Shetty"></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="start">Start call</button>
+      <button id="hang" class="danger" disabled>Hang up</button>
+      <button id="mute" class="secondary" disabled>Mute mic</button>
+    </div>
+    <div id="status"><span id="dot"></span><span id="statusText">Idle</span></div>
+    <div class="row" style="margin-top:12px">
+      <div class="field"><label for="lang">Caller speaks</label><select id="lang">
+        <option value="en">English (India)</option><option value="kn">ಕನ್ನಡ Kannada</option><option value="hi">हिन्दी Hindi</option></select></div>
+      <div class="field"><label for="voice">Assistant voice</label><select id="voice"></select></div>
+      <div class="field" style="flex:0 1 150px"><label for="rate">Speed <span id="rateVal">1.2x</span></label>
+        <input id="rate" type="range" min="0.8" max="1.8" step="0.05" value="1.2" style="width:100%"></div>
+      <div style="align-self:flex-end"><button id="testVoice" class="secondary" type="button">Test voice</button></div>
+    </div>
+    <p class="note" id="voiceNote"></p>
+    <p class="note" id="support"></p>
+  </div>
+
+  <div class="card"><div id="log" aria-live="polite"></div>
+    <form id="typed"><input id="typedText" type="text" placeholder="Or type what the caller says…" autocomplete="off" disabled><button id="send" disabled>Send</button></form>
+  </div>
+
+  <div class="card"><label>What the assistant has captured</label><pre id="facts">(nothing yet)</pre></div>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const API = "/api/v1/conversations";
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let sessionId = null, active = false, speaking = false, muted = false, busy = false, rec = null;
+
+  $("support").textContent = SR ? "Speech recognition: available (Chrome or Edge recommended; allow the microphone)."
+    : "Speech recognition is not available in this browser, so use the typing box. Chrome or Edge give you voice input.";
+
+  function setStatus(kind, text) { $("dot").className = kind; $("statusText").textContent = text; }
+
+  function addMsg(who, text, meta) {
+    const d = document.createElement("div"); d.className = "msg " + who;
+    d.append(document.createTextNode(text));
+    if (meta) { const m = document.createElement("span"); m.className = "meta"; m.innerHTML = meta; d.append(m); }
+    $("log").append(d); $("log").scrollTop = $("log").scrollHeight;
+  }
+
+  async function api(path, body) {
+    const r = await fetch(API + path, { method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": $("key").value.trim() }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(r.status === 401 ? "Wrong or missing API key" : "Server error " + r.status + ": " + (await r.text()).slice(0, 200));
+    return r.json();
+  }
+
+  // ---- language + voice choice: rank installed voices, prefer natural/neural female voices ----
+  const LANGS = { en: { rec: "en-IN", test: "Hello, this is the assistant from Login Realty. How does this voice sound?" },
+                  kn: { rec: "kn-IN", test: "ನಮಸ್ಕಾರ, ನಾನು ಲಾಗಿನ್ ರಿಯಾಲ್ಟಿಯ ಸಹಾಯಕಿ. ಈ ಧ್ವನಿ ಹೇಗಿದೆ?" },
+                  hi: { rec: "hi-IN", test: "नमस्ते, मैं लॉगिन रियल्टी की सहायक हूँ। यह आवाज़ कैसी लगती है?" } };
+  const curLang = () => $("lang").value || "en";
+  const FEMALE = /neerja|aarti|heera|veena|zira|aria|jenny|michelle|sonia|libby|natasha|clara|samantha|karen|moira|tessa|female|swara|sapna|priya|kalpana|lekha/i;
+  const MALE = /prabhat|ravi|rishi|hemant|gagan|madhur|david|mark|guy|ryan|christopher|eric|roger|daniel|alex|fred|male(?!.*female)/i;
+  function voiceScore(v, L = curLang()) {
+    let s = 0;
+    if (new RegExp("^" + L, "i").test(v.lang)) s += 6; else return -99;
+    if (L === "en" && /^en[-_]IN/i.test(v.lang)) s += 4;
+    if (/natural|neural|online/i.test(v.name)) s += 8;        // neural voices sound far more human
+    if (FEMALE.test(v.name)) s += 4;
+    if (MALE.test(v.name) && !/female/i.test(v.name)) s -= 12;
+    if (/google/i.test(v.name) && !/female/i.test(v.name)) s -= 1;
+    return s;
+  }
+  const savedKey = () => "cre_voice_" + curLang();
+  // which language a reply is written in, by script: English text must not be read by the Kannada voice
+  const scriptOf = t => /[\u0C80-\u0CFF]/.test(t) ? "kn" : /[\u0900-\u097F]/.test(t) ? "hi" : "en";
+  function chosenVoice(L = curLang()) {
+    const vs = speechSynthesis.getVoices().filter(v => voiceScore(v, L) > -99);
+    let want = ""; try { want = L === curLang() ? $("voice").value : (localStorage.getItem("cre_voice_" + L) || ""); } catch (_) {}
+    return vs.find(v => v.voiceURI === want) || vs.sort((a, b) => voiceScore(b, L) - voiceScore(a, L))[0];
+  }
+  const rate = () => parseFloat($("rate").value) || 1.2;
+  $("rate").oninput = () => { $("rateVal").textContent = rate().toFixed(2).replace(/0$/, "") + "x";
+    try { localStorage.setItem("cre_rate", $("rate").value); } catch (_) {} };
+  try { const r = localStorage.getItem("cre_rate"); if (r) { $("rate").value = r; } } catch (_) {}
+  $("rate").oninput();
+  function fillVoices() {
+    const vs = speechSynthesis.getVoices().filter(v => voiceScore(v) > -99).sort((a, b) => voiceScore(b) - voiceScore(a));
+    $("voice").innerHTML = "";
+    if (!vs.length) {
+      const o = document.createElement("option"); o.textContent = "No " + $("lang").selectedOptions[0].text + " voice installed"; $("voice").append(o);
+      $("voiceNote").textContent = curLang() === "en" ? "" :
+        "Your browser has no " + $("lang").selectedOptions[0].text + " voice, so replies will be read in a default voice. In Edge or Windows, add one under Settings → Time & language → Speech → Add voices.";
+      return;
+    }
+    $("voiceNote").textContent = "";
+    let saved = ""; try { saved = localStorage.getItem(savedKey()) || ""; } catch (_) {}
+    vs.forEach((v, i) => { const o = document.createElement("option"); o.value = v.voiceURI;
+      o.textContent = v.name + " (" + v.lang + ")" + (i === 0 ? "  ← suggested" : ""); $("voice").append(o); });
+    if (saved && vs.some(v => v.voiceURI === saved)) $("voice").value = saved;
+  }
+  $("voice").onchange = () => { try { localStorage.setItem(savedKey(), $("voice").value); } catch (_) {} };
+  $("lang").onchange = () => { fillVoices(); if (active) { stopListening(); startListening(); } };
+  $("testVoice").onclick = () => { speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(LANGS[curLang()].test); u.lang = LANGS[curLang()].rec;
+    const v = chosenVoice(); if (v) { u.voice = v; u.lang = v.lang; } u.rate = rate(); speechSynthesis.speak(u); };
+
+  function speak(text, then) {
+    if (!("speechSynthesis" in window)) { then && then(); return; }
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    const L = scriptOf(text), v = chosenVoice(L); u.lang = v ? v.lang : LANGS[L].rec; if (v) u.voice = v;
+    u.rate = rate();
+    speaking = true; stopListening(); setStatus("speaking", "Assistant speaking…");
+    u.onend = u.onerror = () => { speaking = false; then && then(); };
+    speechSynthesis.speak(u);
+  }
+
+  function startListening() {
+    if (!SR || !active || muted || speaking || busy) { if (active && !speaking && !busy) setStatus("", muted ? "Mic muted" : "Waiting for you (type below)"); return; }
+    if (rec) return;
+    rec = new SR(); rec.lang = LANGS[curLang()].rec; rec.interimResults = false; rec.continuous = false;
+    rec.onresult = e => { const t = e.results[e.results.length - 1][0].transcript.trim(); if (t) say(t); };
+    rec.onerror = e => { if (e.error === "not-allowed") { setStatus("", "Microphone blocked: allow it in the browser, or type instead"); muted = true; $("mute").textContent = "Unmute mic"; } };
+    rec.onend = () => { rec = null; if (active && !speaking && !busy && !muted) startListening(); };
+    try { rec.start(); setStatus("listening", "Listening…"); } catch (_) { rec = null; }
+  }
+  function stopListening() { if (rec) { const r = rec; rec = null; r.onend = null; try { r.stop(); } catch (_) {} } }
+
+  function showFacts(facts) {
+    const lines = Object.entries(facts || {}).map(([k, f]) => k.replace(/_/g, " ") + ": " + f.display);
+    $("facts").textContent = lines.length ? lines.join("\n") : "(nothing yet)";
+  }
+
+  function latencyTag(ms) {
+    const cls = ms <= 2000 ? "fast" : ms <= 4000 ? "mid" : "slow";
+    return `<span class="${cls}">${(ms / 1000).toFixed(1)}s to reply</span>`;
+  }
+
+  async function say(text) {
+    if (!active || busy) return;
+    busy = true; stopListening(); addMsg("you", text); setStatus("thinking", "Thinking…");
+    const t0 = performance.now();
+    try {
+      const r = await api("/message", { session_id: sessionId, text });
+      const ms = performance.now() - t0;
+      const why = (r.guardrail_violations || []).length ? " · ⚠ " + r.guardrail_violations.join(", ") : "";
+      addMsg("ai", r.reply, latencyTag(ms) + " · " + (r.engine || "?") + " · " + r.intent + " · " + r.status + why);
+      showFacts(r.facts);
+      busy = false;
+      if (r.ended) { endCall("Call ended (" + r.status + ")", r.reply); return; }
+      speak(r.reply, startListening);
+    } catch (err) { busy = false; addMsg("ai", "⚠ " + err.message); setStatus("", "Error"); startListening(); }
+  }
+
+  function endCall(label, lastReply) {
+    active = false; stopListening();
+    const done = () => { setStatus("", label || "Call ended"); };
+    $("hang").disabled = $("mute").disabled = $("send").disabled = $("typedText").disabled = true;
+    $("start").disabled = false;
+    lastReply ? speak(lastReply, done) : (speechSynthesis.cancel(), done());
+  }
+
+  $("start").onclick = async () => {
+    if (!$("key").value.trim()) { setStatus("", "Enter your API key first"); return; }
+    $("log").innerHTML = ""; $("facts").textContent = "(nothing yet)"; muted = false; $("mute").textContent = "Mute mic";
+    $("start").disabled = true; setStatus("thinking", "Starting call…");
+    try {
+      const body = {}; if ($("name").value.trim()) body.contact_name = $("name").value.trim();
+      const r = await api("/start", body);
+      sessionId = r.session_id; active = true;
+      $("hang").disabled = $("mute").disabled = $("send").disabled = $("typedText").disabled = false;
+      addMsg("ai", r.opening_message);
+      speak(r.opening_message, startListening);
+    } catch (err) { addMsg("ai", "⚠ " + err.message); setStatus("", "Could not start"); $("start").disabled = false; }
+  };
+  $("hang").onclick = () => endCall("You hung up");
+  $("mute").onclick = () => { muted = !muted; $("mute").textContent = muted ? "Unmute mic" : "Mute mic"; muted ? (stopListening(), setStatus("", "Mic muted")) : startListening(); };
+  $("typed").onsubmit = e => { e.preventDefault(); const t = $("typedText").value.trim(); if (t) { $("typedText").value = ""; speechSynthesis.cancel(); speaking = false; say(t); } };
+  if ("speechSynthesis" in window) { fillVoices(); speechSynthesis.onvoiceschanged = fillVoices; }
+})();
+</script>
+</body>
+</html>

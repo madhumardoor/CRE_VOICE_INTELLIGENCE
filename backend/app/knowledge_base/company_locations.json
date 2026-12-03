@@ -1,0 +1,33 @@
+{
+  "_status": "Supplied by the employer in the 'Company Knowledge Base - Login Realty' document. Add nothing that is not in that document; use null when something is not stated.",
+  "head_office_address": "First Floor, Beary's Horizon, No. 21, Wood Street, Off Brigade Road, Ashok Nagar, Bengaluru, Karnataka - 560025, India",
+  "primary_market": "Bengaluru",
+  "operating_countries": [
+    "India"
+  ],
+  "operating_cities": [
+    "Bengaluru"
+  ],
+  "key_bengaluru_locations": [
+    "Outer Ring Road",
+    "Whitefield",
+    "Electronic City",
+    "Marathahalli",
+    "Bellandur",
+    "Sarjapur Road",
+    "HSR Layout",
+    "Koramangala",
+    "Indiranagar",
+    "MG Road",
+    "Brigade Road",
+    "CBD",
+    "Hebbal",
+    "Yeshwanthpur",
+    "Mahadevapura",
+    "Hoodi",
+    "ITPL",
+    "Brookefield",
+    "Devanahalli",
+    "JP Nagar"
+  ]
+}

@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+venv/
+.venv/
+__pycache__/
+.pytest_cache/
+call_logs/
+*.db
+*.sqlite
+*.zip
+old_p2_tests/

@@ -1,0 +1,44 @@
+{
+  "_status": "Supplied by the employer in the 'Company Knowledge Base - Login Realty' document. Add nothing that is not in that document; use null when something is not stated.",
+  "services": [
+    "Corporate Real Estate Advisory",
+    "Commercial Office Leasing",
+    "Coworking Spaces",
+    "Managed Office Spaces",
+    "Furnished and Unfurnished Offices",
+    "Industrial Real Estate",
+    "Warehouse and Logistics Properties",
+    "Retail Real Estate",
+    "Commercial Land Advisory",
+    "Property and Asset Management",
+    "Real Estate Investment Advisory",
+    "GCC Setup and India Market Entry",
+    "Tenant Representation",
+    "Corporate Relocation and Expansion Advisory"
+  ],
+  "property_types_handled": [
+    "office spaces (furnished and unfurnished)",
+    "coworking spaces",
+    "managed offices",
+    "industrial properties",
+    "warehouse and logistics properties",
+    "retail spaces",
+    "commercial land advisory"
+  ],
+  "works_with_brokers": null,
+  "target_customers": [
+    "startups",
+    "IT and technology companies",
+    "software development companies",
+    "multinational corporations",
+    "Global Capability Centres (GCCs)",
+    "business process outsourcing companies",
+    "consulting companies",
+    "financial services companies",
+    "manufacturing companies",
+    "logistics and warehousing businesses",
+    "retail brands",
+    "corporate enterprises",
+    "commercial property investors"
+  ]
+}

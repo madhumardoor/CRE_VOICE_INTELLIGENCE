@@ -1,0 +1,74 @@
+{
+  "_status": "Supplied by the employer in the 'Company Knowledge Base - Login Realty' document. Add nothing that is not in that document; use null when something is not stated.",
+  "faqs": [
+    {
+      "keywords": [
+        "founder",
+        "who founded",
+        "who started",
+        "who owns"
+      ],
+      "answer": "Login Realty was founded by Mr. K.P. Shetty."
+    },
+    {
+      "keywords": [
+        "zero brokerage",
+        "charge brokerage",
+        "any brokerage",
+        "brokerage fee",
+        "do you charge"
+      ],
+      "answer": "As advertised by the company, Login Realty offers zero brokerage on office leasing in Bangalore. For anything else, I'll arrange for our team to confirm the terms."
+    },
+    {
+      "keywords": [
+        "gcc",
+        "global capability",
+        "market entry"
+      ],
+      "answer": "Yes, Login Realty provides GCC setup and India market entry support."
+    },
+    {
+      "keywords": [
+        "which countries",
+        "what countries",
+        "operate in",
+        "which cities",
+        "what cities",
+        "other cities",
+        "across india"
+      ],
+      "answer": "We are headquartered in Bengaluru, which is our primary market, and we support commercial real estate requirements across India."
+    },
+    {
+      "keywords": [
+        "key locations",
+        "which areas",
+        "what areas",
+        "which locations",
+        "what locations",
+        "areas do you cover"
+      ],
+      "answer": "Important Bengaluru commercial locations for us include Outer Ring Road, Whitefield, Electronic City, Marathahalli, Bellandur, Sarjapur Road, HSR Layout, Koramangala, Indiranagar, MG Road, Brigade Road, CBD, Hebbal, Yeshwanthpur, Mahadevapura, Hoodi, ITPL, Brookefield, Devanahalli, JP Nagar."
+    },
+    {
+      "keywords": [
+        "who are your customers",
+        "who are your clients",
+        "target customers",
+        "who do you serve",
+        "who do you work with"
+      ],
+      "answer": "We work with startups, IT and technology companies, multinational corporations, Global Capability Centres, business process outsourcing, consulting and financial services companies, manufacturers, logistics and warehousing businesses, retail brands, corporate enterprises and commercial property investors."
+    },
+    {
+      "keywords": [
+        "why choose",
+        "what makes you",
+        "value proposition",
+        "why login"
+      ],
+      "answer": "We focus on understanding your requirement and offer market knowledge, data-driven property discovery, transparent advisory, location intelligence, commercial negotiation and end-to-end support."
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "_status": "Supplied by the employer in the 'Company Knowledge Base - Login Realty' document. Add nothing that is not in that document; use null when something is not stated.",
+  "recording_disclosure": null,
+  "data_retention": null,
+  "assistant_rules": [
+    "Never invent property availability, rental prices, building details, company policies, client information or commitments.",
+    "If the answer is not known, say it needs confirmation from the Login Realty team.",
+    "Redirect enquiries outside commercial real estate."
+  ]
+}
